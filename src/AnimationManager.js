@@ -1,7 +1,7 @@
 import { TModelUtil } from "./TModelUtil.js";
 import { AnimationUtil } from "./AnimationUtil.js";
 import { TargetData } from "./TargetData.js";
-import { getRunScheduler } from "./App.js";
+import { getRunScheduler, getLoader } from "./App.js";
 import { TargetUtil } from "./TargetUtil.js";
 import { TUtil } from "./TUtil.js";
 
@@ -87,7 +87,10 @@ class AnimationManager {
             const recId = this.getRecordId(tmodel, originalKey);
           
             const { originalTModel, originalTargetName } = TargetUtil.getOriginalNames(tmodel, originalKey);
-            
+
+            const genTModel = originalTModel || tmodel;
+            const genKey = originalTargetName || originalKey;
+
             const rec = {
                 recId,
                 cleanKey,
@@ -95,11 +98,13 @@ class AnimationManager {
                 tmodel,
                 anim,
                 originalTModel, originalTargetName,
+                generation: TargetUtil.getTriggerGeneration(genTModel, genKey),
+                navGeneration: getLoader().navGeneration,
                 frames: this.collectFramesForKey(batch, cleanKey),
                 status: 'playing',
                 needsFireOnStep: true,
                 hooks
-            };    
+            };
                 
             tmodel.addToAnimatingMap(originalKey, rec);
             if (tmodel.targetValues[originalKey]) {
@@ -123,7 +128,14 @@ class AnimationManager {
             }
 
             const { tmodel, originalKey, cleanKey } = rec;
-            
+
+            if (TargetUtil.isStaleForTarget(rec.originalTModel || tmodel, rec.originalTargetName || originalKey, rec.generation, rec.navGeneration)) {
+                rec.status = 'canceled';
+                tmodel.removeFromAnimatingMap(originalKey);
+                this.recordMap.delete(recId);
+                continue;
+            }
+
             tmodel.removeFromAnimatingMap(originalKey);
             this.recordMap.delete(recId);
 

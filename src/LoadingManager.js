@@ -13,8 +13,9 @@ class LoadingManager {
         this.tmodelKeyMap = {};
         this.fetchingAPIMap = {};
         this.fetchingImageMap = {};
-            
+
         this.fetchSeq = 0;
+        this.navGeneration = 0;
 
     }
 
@@ -22,13 +23,17 @@ class LoadingManager {
         this.tmodelKeyMap = {};
         this.fetchingAPIMap = {};
         this.fetchingImageMap = {};
-        
+
         this.fetchSeq = 0;
+        this.navGeneration++;
     }
 
     fetchCommon(fetchId, cacheId, tmodel, fetchMap, fetchFn) {
         TargetUtil.markFetchAction(tmodel);
-        
+
+        const generation = TargetUtil.getTriggerGeneration(tmodel, tmodel.key);
+        const navGeneration = this.navGeneration;
+
         if (!this.isFetched(cacheId)) {
             if (!fetchMap[fetchId]) {
                 fetchMap[fetchId] = {
@@ -36,6 +41,8 @@ class LoadingManager {
                     cacheId,
                     startTime: TUtil.now(),
                     targets: [{ tmodel, targetName: tmodel.key }],
+                    generation,
+                    navGeneration,
                     fetchMap
                 };
                 fetchFn();
@@ -46,6 +53,8 @@ class LoadingManager {
                 cacheId,
                 startTime: TUtil.now(),
                 targets: [{tmodel, targetName: tmodel.key}],
+                generation,
+                navGeneration,
                 fetchMap
             };
         }
@@ -127,6 +136,27 @@ class LoadingManager {
 
     removeFromTModelKeyMap(tmodel, targetName) {
         const key = this.getTModelKey(tmodel, targetName);
+        delete this.tmodelKeyMap[key];
+    }
+
+    /**
+     * Abandons in-flight loading bookkeeping for a single target whose pipeline has been
+     * superseded (a new "latest" trigger arrived). The previously committed value is left
+     * untouched; only the loader's accounting is dropped so the fresh trigger restarts a clean
+     * count. Any late XHR for the dropped entries no-ops at write-back (missing tmodelEntry).
+     */
+    resetLoadingForTarget(tmodel, targetName) {
+        const key = this.getTModelKey(tmodel, targetName);
+        const entry = this.tmodelKeyMap[key];
+        if (!entry) {
+            return;
+        }
+
+        Object.keys(entry.fetchMap).forEach(fetchId => {
+            delete this.fetchingAPIMap[fetchId];
+            delete this.fetchingImageMap[fetchId];
+        });
+
         delete this.tmodelKeyMap[key];
     }
 
@@ -245,6 +275,11 @@ class LoadingManager {
                 return;
             }
 
+            if (TargetUtil.isStaleForTarget(tmodel, targetName, fetchStatus.generation, fetchStatus.navGeneration)) {
+                delete tmodelEntry.fetchMap[fetchId];
+                return;
+            }
+
             const fetchEntry = tmodelEntry.fetchMap[fetchId];
 
             this.callOnSuccessHandler(tmodel, targetName, { ...res, order: fetchEntry.order} );
@@ -284,6 +319,11 @@ class LoadingManager {
             const loadTargetName = TUtil.getLoadTargetName(targetName);
 
             if (!tmodelEntry || !tmodelEntry.fetchMap[fetchId]) {
+                return;
+            }
+
+            if (TargetUtil.isStaleForTarget(tmodel, targetName, fetchStatus.generation, fetchStatus.navGeneration)) {
+                delete tmodelEntry.fetchMap[fetchId];
                 return;
             }
 

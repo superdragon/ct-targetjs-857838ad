@@ -59,6 +59,7 @@ class BaseModel {
     get movedChildren() { return this.state().movedChildren ??= []; }
     get lastChildrenUpdate() { return this.state().lastChildrenUpdate ??= { additions: [], deletions: [] }; }
     get visibleChildren() { return this.state().visibleChildren ??= []; }
+    get pipelineGenerationMap() { return this.state().pipelineGenerationMap ??= {}; }
         
     set targetValues(val) { this.state().targetValues = val; }
     set actualValues(val) { this.state().actualValues = val; }

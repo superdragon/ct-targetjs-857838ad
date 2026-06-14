@@ -360,7 +360,7 @@ class TargetUtil {
         tryCleanupAndBubble(targetValue.originalTModel, targetValue.originalTargetName);
 
         if (!tmodel.isTargetImperative(key)) {
-            tryCleanupAndBubble(targetValue.invokerTModel, targetValue.invokerTargetName);
+            tryCleanupAndBubble(targetValue.invokerTModel, targetValue.invokerTarget);
 
             tryCleanupAndBubble(tmodel.targets[key]?.originalTModel, tmodel.targets[key]?.originalTargetName);
         }
@@ -564,7 +564,7 @@ class TargetUtil {
                             childrenMap.set(child.oid, child);
                         }
                     }
-                } else if (child.targets[target]?.invokerTargetName === originalTargetName) {                         
+                } else if (child.targetValues[target]?.invokerTarget === originalTargetName) {
                     childrenMap.set(child.oid, child);
                 }
             }
@@ -695,12 +695,84 @@ class TargetUtil {
         
         return { originalTModel, originalTargetName };
     }
-    
+
+    /**
+     * Resolves the "trigger group" a target belongs to. A pipeline (a$ -> b$ -> fetch ...)
+     * is owned by the head target that the user/code triggers. Imperative targets resolve to
+     * their originating declarative target; declarative targets resolve to their invoker.
+     * Falls back to the target itself when it is the head of its own pipeline.
+     */
+    static getPipelineRoot(tmodel, key) {
+        if (!tmodel || !key) {
+            return { rootTModel: tmodel, rootKey: key };
+        }
+
+        const targetValue = tmodel.targetValues[key];
+
+        if (tmodel.isTargetImperative(key)) {
+            const originalTModel = targetValue?.originalTModel;
+            const originalTargetName = targetValue?.originalTargetName;
+            if (originalTModel && originalTargetName) {
+                return { rootTModel: originalTModel, rootKey: originalTargetName };
+            }
+        } else {
+            const invokerTModel = targetValue?.invokerTModel;
+            const invokerTarget = targetValue?.invokerTarget;
+            if (invokerTModel && invokerTarget) {
+                return { rootTModel: invokerTModel, rootKey: invokerTarget };
+            }
+        }
+
+        return { rootTModel: tmodel, rootKey: key };
+    }
+
+    static getTriggerGeneration(tmodel, key) {
+        const { rootTModel, rootKey } = TargetUtil.getPipelineRoot(tmodel, key);
+        if (!rootTModel || !rootKey) {
+            return 0;
+        }
+        return rootTModel.pipelineGenerationMap[rootKey] ?? 0;
+    }
+
+    static bumpTriggerGeneration(tmodel, key) {
+        const { rootTModel, rootKey } = TargetUtil.getPipelineRoot(tmodel, key);
+        if (!rootTModel || !rootKey) {
+            return 0;
+        }
+        const next = (rootTModel.pipelineGenerationMap[rootKey] ?? 0) + 1;
+        rootTModel.pipelineGenerationMap[rootKey] = next;
+        return next;
+    }
+
+    /**
+     * Pure staleness test. Deferred work captures the generation values current at issue time;
+     * at completion it compares against the latest. A mismatch on either the per-pipeline
+     * generation or the global navigation generation means the work was superseded. Work that
+     * never stamped a generation (undefined) is treated as fresh for backward compatibility.
+     */
+    static isStaleGeneration(stampedPipelineGen, currentPipelineGen, stampedNavGen, currentNavGen) {
+        if (TUtil.isDefined(stampedNavGen) && TUtil.isDefined(currentNavGen) && stampedNavGen !== currentNavGen) {
+            return true;
+        }
+        if (TUtil.isDefined(stampedPipelineGen) && TUtil.isDefined(currentPipelineGen) && stampedPipelineGen !== currentPipelineGen) {
+            return true;
+        }
+        return false;
+    }
+
+    static isStaleForTarget(tmodel, key, stampedGen, stampedNavGen) {
+        const currentGen = TargetUtil.getTriggerGeneration(tmodel, key);
+        const currentNavGen = getLoader().navGeneration;
+        return TargetUtil.isStaleGeneration(stampedGen, currentGen, stampedNavGen, currentNavGen);
+    }
+
     static resetTargetState(tmodel, targetName, visited = new Set()) {
         if (!tmodel || !targetName) {
             return;
         }
-        
+
+        TargetUtil.bumpTriggerGeneration(tmodel, targetName);
+
         TargetUtil.resetSingleTargetState(tmodel, targetName);
 
         const target = tmodel.targets[targetName];
@@ -848,6 +920,7 @@ class TargetUtil {
         tmodel.removeFromAnimatingMap(key);
         tmodel.removeFromUpdatingTargets(key);
         TargetUtil.clearPendingTarget(tmodel, key);
+        getLoader().resetLoadingForTarget(tmodel, key);
     }
     
     static removeChildFromTargetActions(parent, child) {
