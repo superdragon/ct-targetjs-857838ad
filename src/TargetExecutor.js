@@ -348,28 +348,30 @@ class TargetExecutor {
             
         } else if (TargetParser.isFetchTarget(key, newValue)) {
             TargetExecutor.assignSingleTarget(
-                targetValue, 
-                newValue, 
-                undefined, 
-                0, 
-                newCycles, 
+                targetValue,
+                newValue,
+                undefined,
+                0,
+                newCycles,
                 newInterval,
                 easing
             );
-                
+
+            getLoader().cancelFetch(tmodel, key);
             getLoader().fetch(tmodel, newValue);
 
-        } else if (TargetParser.isFetchImageTarget(key, newValue)) {            
+        } else if (TargetParser.isFetchImageTarget(key, newValue)) {
             TargetExecutor.assignSingleTarget(
-                targetValue, 
-                newValue, 
-                undefined, 
-                0, 
-                newCycles, 
+                targetValue,
+                newValue,
+                undefined,
+                0,
+                newCycles,
                 newInterval,
                 easing
-            ); 
-    
+            );
+
+            getLoader().cancelFetch(tmodel, key);
             getLoader().fetchImage(tmodel, newValue);
     
         } else if (TargetParser.isListTarget(newValue)) {

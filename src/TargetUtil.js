@@ -670,17 +670,19 @@ class TargetUtil {
     static resetBeforeDeletion(tmodel) {
         tmodel.updatingTargetList.length = 0;
         tmodel.activeTargetList.length = 0;
-        tmodel.animatingMap?.clear();    
+        tmodel.animatingMap?.clear();
         tmodel.clearUpdatingChildren();
         tmodel.clearActiveChildren();
         tmodel.clearAnimatingChildren();
-        
+
+        getLoader().deleteFetches(tmodel);
+
         getLocationManager().domIslandSet.delete(tmodel);
-        
+
         if (App.tmodelIdMap[tmodel.oid] === tmodel) {
             delete App.tmodelIdMap[tmodel.oid];
         }
-    } 
+    }
 
     static getOriginalNames(tmodel, key) {
         let originalTModel, originalTargetName;
@@ -843,6 +845,7 @@ class TargetUtil {
         }
 
         tmodel.cancelAnimation();
+        getLoader().cancelFetch(tmodel, key);
         tmodel.activatedTargets.length = 0;
         tmodel.removeFromActiveTargets(key);
         tmodel.removeFromAnimatingMap(key);

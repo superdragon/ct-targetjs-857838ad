@@ -13,22 +13,30 @@ class LoadingManager {
         this.tmodelKeyMap = {};
         this.fetchingAPIMap = {};
         this.fetchingImageMap = {};
-            
+        this.fetchEpochMap = {};
+        this.xhrMap = {};
+
         this.fetchSeq = 0;
 
     }
 
     clear() {
+        for (const fetchId of Object.keys(this.xhrMap)) {
+            this.xhrMap[fetchId].abort();
+        }
+        this.xhrMap = {};
+
         this.tmodelKeyMap = {};
         this.fetchingAPIMap = {};
         this.fetchingImageMap = {};
-        
+        this.fetchEpochMap = {};
+
         this.fetchSeq = 0;
     }
 
-    fetchCommon(fetchId, cacheId, tmodel, fetchMap, fetchFn) {
+    fetchCommon(fetchId, cacheId, tmodel, fetchMap, fetchFn, epoch) {
         TargetUtil.markFetchAction(tmodel);
-        
+
         if (!this.isFetched(cacheId)) {
             if (!fetchMap[fetchId]) {
                 fetchMap[fetchId] = {
@@ -36,7 +44,8 @@ class LoadingManager {
                     cacheId,
                     startTime: TUtil.now(),
                     targets: [{ tmodel, targetName: tmodel.key }],
-                    fetchMap
+                    fetchMap,
+                    epoch
                 };
                 fetchFn();
             }
@@ -46,7 +55,8 @@ class LoadingManager {
                 cacheId,
                 startTime: TUtil.now(),
                 targets: [{tmodel, targetName: tmodel.key}],
-                fetchMap
+                fetchMap,
+                epoch
             };
         }
 
@@ -70,9 +80,13 @@ class LoadingManager {
 
     fetchOne(tmodel, url, query, cacheId) {
         const fetchId = this.getFetchKey(tmodel, url, query);
+        const epoch = this.getNextEpoch(tmodel, tmodel.key);
         this.fetchCommon(fetchId, cacheId, tmodel, this.fetchingAPIMap, () => {
-            this.ajaxAPI(url, query, this.fetchingAPIMap[fetchId]);
-        });
+            const abortHandle = this.ajaxAPI(url, query, this.fetchingAPIMap[fetchId]);
+            if (abortHandle) {
+                this.xhrMap[fetchId] = abortHandle;
+            }
+        }, epoch);
     }
 
     fetchImage(tmodel, url, cacheId) {
@@ -217,19 +231,75 @@ class LoadingManager {
 
         const cycle = tmodel.getTargetCycle(key);
         const cycles = tmodel.getTargetCycles(key);
-              
+
         if (tmodel.isTargetInLoop(key) || cycle < cycles - 1) {
-            return 'active'; 
+            return 'active';
         } else if (!this.isLoadingSuccessful(tmodel, key)) {
             return 'fetching';
         } else {
             return 'done';
         }
-    }    
+    }
+
+    getNextEpoch(tmodel, targetName) {
+        const key = `${tmodel.oid}_${targetName}`;
+        this.fetchEpochMap[key] = (this.fetchEpochMap[key] || 0) + 1;
+        return this.fetchEpochMap[key];
+    }
+
+    getCurrentEpoch(tmodel, targetName) {
+        return this.fetchEpochMap[`${tmodel.oid}_${targetName}`] || 0;
+    }
+
+    cancelFetch(tmodel, targetName) {
+        const tmodelKey = this.getTModelKey(tmodel, targetName);
+        const tmodelEntry = this.tmodelKeyMap[tmodelKey];
+
+        if (tmodelEntry) {
+            for (const fetchId of Object.keys(tmodelEntry.fetchMap)) {
+                if (this.xhrMap[fetchId]) {
+                    this.xhrMap[fetchId].abort();
+                    delete this.xhrMap[fetchId];
+                }
+                delete this.fetchingAPIMap[fetchId];
+            }
+            delete this.tmodelKeyMap[tmodelKey];
+        }
+
+        this.getNextEpoch(tmodel, targetName);
+    }
+
+    deleteFetches(tmodel) {
+        const prefix = `${document.URL}_${tmodel.oid}_`;
+
+        for (const tmodelKey of Object.keys(this.tmodelKeyMap)) {
+            if (!tmodelKey.startsWith(prefix)) {
+                continue;
+            }
+
+            const tmodelEntry = this.tmodelKeyMap[tmodelKey];
+            for (const fetchId of Object.keys(tmodelEntry.fetchMap)) {
+                if (this.xhrMap[fetchId]) {
+                    this.xhrMap[fetchId].abort();
+                    delete this.xhrMap[fetchId];
+                }
+                delete this.fetchingAPIMap[fetchId];
+                delete this.fetchingImageMap[fetchId];
+            }
+            delete this.tmodelKeyMap[tmodelKey];
+        }
+
+        const epochPrefix = `${tmodel.oid}_`;
+        for (const key of Object.keys(this.fetchEpochMap)) {
+            if (key.startsWith(epochPrefix)) {
+                delete this.fetchEpochMap[key];
+            }
+        }
+    }
 
     handleSuccess(fetchStatus, result) {
         const fetchTime = TUtil.now();
-        const { fetchId, cacheId, startTime, targets, fetchMap } = fetchStatus;
+        const { fetchId, cacheId, startTime, targets, fetchMap, epoch } = fetchStatus;
         const res = {
             fetchingPeriod: fetchTime - startTime,
             success: true,
@@ -242,6 +312,11 @@ class LoadingManager {
             const loadTargetName = TUtil.getLoadTargetName(targetName);
 
             if (!tmodelEntry || !tmodelEntry.fetchMap[fetchId]) {
+                return;
+            }
+
+            const currentEpoch = this.getCurrentEpoch(tmodel, targetName);
+            if (epoch !== undefined && epoch < currentEpoch) {
                 return;
             }
 
@@ -261,12 +336,13 @@ class LoadingManager {
             tmodel.val(targetName, res.result);
 
             const newStatus = this.calculateTargetStatus(tmodel, targetName);
-            tmodel.setTargetStatus(targetName, newStatus);  
+            tmodel.setTargetStatus(targetName, newStatus);
             tmodel.setLastUpdate(targetName);
             TargetUtil.shouldActivateNextTarget(tmodel, targetName);
         });
 
         delete fetchMap[fetchId];
+        delete this.xhrMap[fetchId];
 
         if (cacheId) {
             this.cacheMap[cacheId] = res;
@@ -276,7 +352,7 @@ class LoadingManager {
 
     handleError(fetchStatus, error) {
         const fetchTime = TUtil.now();
-        const { fetchId, cacheId, startTime, targets, fetchMap } = fetchStatus;
+        const { fetchId, cacheId, startTime, targets, fetchMap, epoch } = fetchStatus;
 
         targets.forEach(({ tmodel, targetName }) => {
             const key = this.getTModelKey(tmodel, targetName);
@@ -284,6 +360,11 @@ class LoadingManager {
             const loadTargetName = TUtil.getLoadTargetName(targetName);
 
             if (!tmodelEntry || !tmodelEntry.fetchMap[fetchId]) {
+                return;
+            }
+
+            const currentEpoch = this.getCurrentEpoch(tmodel, targetName);
+            if (epoch !== undefined && epoch < currentEpoch) {
                 return;
             }
 
@@ -312,12 +393,13 @@ class LoadingManager {
             this.callOnErrorHandler(tmodel, targetName);
 
             const newStatus = this.calculateTargetStatus(tmodel, targetName);
-            tmodel.setTargetStatus(targetName, newStatus);  
+            tmodel.setTargetStatus(targetName, newStatus);
             tmodel.setLastUpdate(targetName);
             TargetUtil.shouldActivateNextTarget(tmodel, targetName);
         });
 
         delete fetchMap[fetchId];
+        delete this.xhrMap[fetchId];
 
         if (cacheId) {
             delete this.cacheMap[cacheId];
@@ -344,7 +426,7 @@ class LoadingManager {
         const onError = tmodel.targets[targetName]?.onError;
         if (onError) {
             if (typeof onError === 'function') {
-                tmodel.setTargetMethodName(targetName, 'onSuccess');
+                tmodel.setTargetMethodName(targetName, 'onError');
                 onError.call(tmodel, tmodel.val(targetName));
             } else if (Array.isArray(onError)) {
                 onError.forEach(t => TargetUtil.activateSingleTarget(tmodel, t));
@@ -365,8 +447,7 @@ class LoadingManager {
 
         const isPlainObj = q => q && typeof q === "object" && !Array.isArray(q);
         if (!isPlainObj(query)) {
-            $Dom.ajax({...defaults, data: query});
-            return;
+            return $Dom.ajax({...defaults, data: query});
         }
 
         const OPTION_KEYS = new Set([
@@ -399,7 +480,7 @@ class LoadingManager {
             final.data = dataBag;
         }
 
-        $Dom.ajax(final);
+        return $Dom.ajax(final);
     }
 
     loadImage(src, fetchStatus) {

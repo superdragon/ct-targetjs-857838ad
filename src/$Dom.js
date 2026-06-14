@@ -596,6 +596,7 @@ class $Dom {
 
     static ajax(query) {
         const xhr = new XMLHttpRequest();
+        let aborted = false;
 
         let params = '';
         if (query.data) {
@@ -603,11 +604,11 @@ class $Dom {
         }
 
         xhr.onreadystatechange = function () {
-            if (xhr.readyState === 4) {
+            if (xhr.readyState === 4 && !aborted) {
                 if (xhr.status === 200) {
                     const response = query.dataType === 'json' ? JSON.parse(this.responseText) : this.responseText;
                     query.success(response);
-                } else {
+                } else if (xhr.status !== 0) {
                     query.error(xhr.status);
                 }
             }
@@ -622,6 +623,13 @@ class $Dom {
             xhr.open(query.type, query.url, true);
             xhr.send();
         }
+
+        return {
+            abort() {
+                aborted = true;
+                xhr.abort();
+            }
+        };
     }
 }
 

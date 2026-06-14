@@ -11,6 +11,8 @@ class PageManager {
     constructor() {
         this.lastLink = TUtil.getFullLink(document.URL);
         this.pageCache = {};
+        this._navChain = Promise.resolve();
+        this._navEpoch = 0;
         this.initHistory();
     }
     
@@ -104,43 +106,62 @@ class PageManager {
         });          
     }
 
-    async openLink(link, updateHistory = true) {
-        link = TUtil.getFullLink(link);
+    openLink(link, updateHistory = true) {
+        const currentEpoch = ++this._navEpoch;
 
-        if (this.lastLink) {
-            const runSnapshot = getRunScheduler().getSnapshot();
-            
-            await tApp.stop();
+        this._navChain = this._navChain.then(async () => {
+            if (currentEpoch !== this._navEpoch) {
+                return;
+            }
 
-            getLocationManager().cancelCurrentCalculation();
+            link = TUtil.getFullLink(link);
 
-            this.onPageClose();
+            if (this.lastLink) {
+                const runSnapshot = getRunScheduler().getSnapshot();
 
-            tApp.tRoot.$dom = $Dom.query('#tgjs-root') ? new $Dom('#tgjs-root') : new $Dom('body');
-            const html = tApp.tRoot.$dom.innerHTML();
+                await tApp.stop();
+                if (currentEpoch !== this._navEpoch) {
+                return;
+            }
 
-            this.pageCache[this.lastLink] = {
-                link: this.lastLink,
-                html,
-                oids: { ...App.oids },
-                tmodelIdMap: { ...App.tmodelIdMap },
-                visibleOidMap: { ...tApp.manager.visibleOidMap },
-                scrollLeft: $Dom.getWindowScrollLeft() || 0,
-                scrollTop: $Dom.getWindowScrollTop() || 0,
-                tRoot: tApp.tRoot,
-                runSnapshot
-            };
+                getLocationManager().cancelCurrentCalculation();
 
-            await tApp.reset();
-        }
+                this.onPageClose();
 
-        if (updateHistory) {
-            history.pushState({ link }, "", link);
-        }
+                tApp.tRoot.$dom = $Dom.query('#tgjs-root') ? new $Dom('#tgjs-root') : new $Dom('body');
+                const html = tApp.tRoot.$dom.innerHTML();
 
-        await this.openPage(link, false);
+                this.pageCache[this.lastLink] = {
+                    link: this.lastLink,
+                    html,
+                    oids: { ...App.oids },
+                    tmodelIdMap: { ...App.tmodelIdMap },
+                    visibleOidMap: { ...tApp.manager.visibleOidMap },
+                    scrollLeft: $Dom.getWindowScrollLeft() || 0,
+                    scrollTop: $Dom.getWindowScrollTop() || 0,
+                    tRoot: tApp.tRoot,
+                    runSnapshot
+                };
 
-        getRunScheduler().schedule(0, "pagemanager-processOpenLink");
+                await tApp.reset();
+                if (currentEpoch !== this._navEpoch) {
+                return;
+            }
+            }
+
+            if (updateHistory) {
+                history.pushState({ link }, "", link);
+            }
+
+            await this.openPage(link, false);
+            if (currentEpoch !== this._navEpoch) {
+                return;
+            }
+
+            getRunScheduler().schedule(0, "pagemanager-processOpenLink");
+        });
+
+        return this._navChain;
     }
 
     updateBrowserUrl(link, updateHistory) {
